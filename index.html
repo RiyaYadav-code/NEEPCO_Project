@@ -879,22 +879,6 @@
                 scaleToCrores(trendData["2022"].mse),
                 scaleToCrores(trendData["2023"].mse),
                 scaleToCrores(trendData["2024"].mse)
-            order_amount REAL NOT NULL,
-            order_date TEXT NOT NULL,
-            payment_status TEXT DEFAULT 'Pending',
-            delay_days INTEGER DEFAULT 0,
-            fiscal_year TEXT NOT NULL,
-            FOREIGN KEY (vendor_id) REFERENCES vendors(vendor_id)
-        )`);
-
-        const vendorCheck = await dbGet('SELECT COUNT(*) AS count FROM vendors');
-        if (vendorCheck.count === 0) {
-            const seedVendors = [
-                ['Bharat Heavy Electricals Ltd (BHEL)', 'No'],
-                ['GE Power India Limited', 'No'],
-                ['Assam Carbon Products Ltd', 'Yes'],
-                ['Brookland Contractors Shillong', 'Yes'],
-                ['Eastern Electricals Shillong', 'Yes']
             ];
 
             const dataNonMSE = [
@@ -945,11 +929,6 @@
                         }
                     }
                 });
-            for (const vendor of seedVendors) {
-                await dbRun(
-                    'INSERT INTO vendors (vendor_name, is_mse) VALUES (?, ?)',
-                    vendor
-                );
             }
         }
 
@@ -965,14 +944,6 @@
                 scaleToLakhs(agingIntervals.warning),
                 scaleToLakhs(agingIntervals.critical),
                 scaleToLakhs(agingIntervals.violated)
-        const orderCheck = await dbGet('SELECT COUNT(*) AS count FROM procurements');
-        if (orderCheck.count === 0) {
-            const seedOrders = [
-                [1, 'GeM portal', 'Turbine Maintenance Spares', 4500000, '2026-04-12', 'Paid', 0, '2026'],
-                [2, 'GeM portal', 'High-Voltage Switchgear Units', 8500000, '2026-05-20', 'Pending', 15, '2026'],
-                [3, 'Open Tender', 'Hydro-generator Stator Coils', 12000000, '2025-11-05', 'Paid', 0, '2025'],
-                [4, 'GeM portal', 'Control Room Optical Cabling', 1800000, '2026-02-10', 'Pending', 45, '2026'],
-                [5, 'Limited Tender', 'Substation Transformer Oil', 3200000, '2026-06-01', 'Pending', 5, '2026']
             ];
 
             if (agingChartInstance) {
@@ -1287,126 +1258,3 @@
     </script>
 </body>
 </html>
-            for (const order of seedOrders) {
-                await dbRun(
-                    `INSERT INTO procurements
-                    (vendor_id, purchase_source, item_description, order_amount,
-                     order_date, payment_status, delay_days, fiscal_year)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-                    order
-                );
-            }
-        }
-
-        console.log('Database initialized successfully.');
-    } catch (err) {
-        console.error('Initialization error:', err.message);
-    }
-}
-
-// Procurement records.
-// Normalize "GeM portal", "GeM", and similar GeM labels to exactly "GeM"
-// so frontend comparisons do not accidentally calculate a zero GeM ratio.
-app.get('/api/procurements', async (req, res) => {
-    try {
-        const records = await dbAll(`
-            SELECT
-                p.order_id AS id,
-                v.vendor_name AS vendor,
-                v.is_mse,
-                CASE
-                    WHEN LOWER(TRIM(p.purchase_source)) LIKE 'gem%' THEN 'GeM'
-                    ELSE p.purchase_source
-                END AS channel,
-                p.item_description AS item,
-                p.order_amount AS amount,
-                p.order_date AS date,
-                p.payment_status AS status,
-                p.fiscal_year AS year,
-                p.delay_days
-            FROM procurements p
-            JOIN vendors v ON p.vendor_id = v.vendor_id
-            ORDER BY p.order_id DESC
-        `);
-
-        res.status(200).json(records);
-    } catch (err) {
-        res.status(500).json({ error: err.message });
-    }
-});
-
-// Dynamic annual sourcing totals for the trend chart.
-// Returns every year present in the database instead of fixed 2022-2024 labels.
-app.get('/api/analytics/annual-sourcing', async (req, res) => {
-    try {
-        const rows = await dbAll(`
-            SELECT
-                p.fiscal_year AS year,
-                SUM(CASE WHEN LOWER(TRIM(v.is_mse)) IN ('yes', 'true', '1')
-                         THEN p.order_amount ELSE 0 END) AS mse_amount,
-                SUM(CASE WHEN LOWER(TRIM(v.is_mse)) IN ('no', 'false', '0')
-                         THEN p.order_amount ELSE 0 END) AS non_mse_amount,
-                SUM(p.order_amount) AS total_amount
-            FROM procurements p
-            JOIN vendors v ON p.vendor_id = v.vendor_id
-            GROUP BY p.fiscal_year
-            ORDER BY p.fiscal_year ASC
-        `);
-
-        res.status(200).json(rows.map(row => ({
-            year: String(row.year),
-            mseAmount: Number(row.mse_amount || 0),
-            nonMseAmount: Number(row.non_mse_amount || 0),
-            totalAmount: Number(row.total_amount || 0)
-        })));
-    } catch (err) {
-        res.status(500).json({ error: err.message });
-    }
-});
-
-// GeM procurement share, calculated from the same source values as the table.
-app.get('/api/analytics/gem-ratio', async (req, res) => {
-    try {
-        const row = await dbGet(`
-            SELECT
-                COALESCE(SUM(CASE
-                    WHEN LOWER(TRIM(p.purchase_source)) LIKE 'gem%'
-                    THEN p.order_amount ELSE 0 END), 0) AS gem_amount,
-                COALESCE(SUM(p.order_amount), 0) AS total_amount
-            FROM procurements p
-        `);
-
-        const gemAmount = Number(row.gem_amount || 0);
-        const totalAmount = Number(row.total_amount || 0);
-        const ratio = totalAmount > 0 ? (gemAmount / totalAmount) * 100 : 0;
-
-        res.status(200).json({
-            gemAmount,
-            totalAmount,
-            ratio: Number(ratio.toFixed(1))
-        });
-    } catch (err) {
-        res.status(500).json({ error: err.message });
-    }
-});
-
-app.post('/api/procurements', async (req, res) => {
-    const { vendorName, channel, date, description, amount } = req.body;
-
-    if (!vendorName || !channel || !date || !description ||
-        !Number.isFinite(Number(amount)) || Number(amount) <= 0) {
-        return res.status(400).json({ error: 'Please provide valid procurement details.' });
-    }
-
-    try {
-        const vendorRow = await dbGet(
-            'SELECT vendor_id FROM vendors WHERE vendor_name = ?',
-            [vendorName]
-        );
-
-        if (!vendorRow) {
-            return res.status(404).json({ error: 'Vendor missing' });
-        }
-
-        // Preserves the existing project's year convention (year from order date).
-        const fiscalYear = date.split('-')[0];
