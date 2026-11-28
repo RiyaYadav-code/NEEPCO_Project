@@ -1,4 +1,4 @@
-server.cjs/**
+/**
  * ⚡ NEEPCO Portal Backend Integration Service (Production SQLite Version)
  * Zero-configuration local & cloud relational database.
  * Uses persistent disk storage on Render so data is NEVER deleted.
